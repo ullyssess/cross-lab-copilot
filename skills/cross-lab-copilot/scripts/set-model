@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# set-model - change the models bound to cross-lab-copilot roles.
+#
+#   set-model                            # show the roster
+#   set-model implementer.default sonnet # Claude alias
+#   set-model reviewer gpt-5.5           # copilot model, probed before writing
+#
+# Roles are FIXED - this only swaps the models bound to them.
+# Writes to ~/.claude/cross-lab-copilot/models.toml (copied from the bundled
+# defaults on first write), so plugin updates never overwrite your choices.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BUNDLED="$HERE/../models.toml"
+ROSTER="$(bash "$HERE/roster-path.sh")"
+ALIASES=(opus sonnet haiku fable)
+
+die() { printf 'set-model: %s\n' "$*" >&2; exit 1; }
+
+[ -f "$ROSTER" ] || die "no roster at $ROSTER"
+
+get() {
+  awk -v s="[$1]" -v k="$2" '
+    /^\[/ { insec = ($0 == s); next }
+    insec && $0 ~ "^[[:space:]]*"k"[[:space:]]*=" {
+      if (match($0, /"[^"]*"/)) { print substr($0, RSTART+1, RLENGTH-2); exit }
+    }' "$ROSTER"
+}
+
+show() {
+  printf 'Roster (%s):\n' "$ROSTER"
+  printf '  planner             = %-16s (verified, not switched - change with /model)\n' "$(get planner model)"
+  printf '  implementer.light   = %-16s (Claude subagent, mechanical task)\n' "$(get implementer light)"
+  printf '  implementer.default = %-16s (Claude subagent, typical task)\n' "$(get implementer default)"
+  printf '  implementer.heavy   = %-16s (Claude subagent, design/security)\n' "$(get implementer heavy)"
+  printf '  plan_reviewer       = %-16s (copilot; empty = reviewer)\n' "$(get plan_reviewer model)"
+  printf '  reviewer            = %-16s (copilot, task + branch review)\n' "$(get reviewer model)"
+}
+
+[ $# -eq 0 ] && { show; exit 0; }
+
+PROBE_ONLY=0
+if [ "$1" = "--probe" ]; then PROBE_ONLY=1; shift; fi
+[ $# -eq 2 ] || die "usage: set-model [--probe] [ROLE MODEL]   (no arguments = show roster; --probe checks without writing)"
+
+ROLE="$1"; VALUE="$2"
+
+case "$ROLE" in
+  planner)             SECTION=planner;       KEY=model;   KIND=alias ;;
+  implementer.light)   SECTION=implementer;   KEY=light;   KIND=alias ;;
+  implementer.default) SECTION=implementer;   KEY=default; KIND=alias ;;
+  implementer.heavy)   SECTION=implementer;   KEY=heavy;   KIND=alias ;;
+  plan_reviewer)       SECTION=plan_reviewer; KEY=model;   KIND=copilot ;;
+  reviewer)            SECTION=reviewer;      KEY=model;   KIND=copilot ;;
+  *) die "unknown role: $ROLE
+allowed: planner, implementer.light, implementer.default, implementer.heavy, plan_reviewer, reviewer" ;;
+esac
+
+if [ "$KIND" = alias ]; then
+  ok=0
+  for a in "${ALIASES[@]}"; do [ "$VALUE" = "$a" ] && ok=1; done
+  [ "$ok" = 1 ] || die "'$VALUE' is not allowed for $ROLE.
+Agent(model:) is an enum - allowed ONLY: ${ALIASES[*]}"
+fi
+
+if [ "$KIND" = copilot ]; then
+  case "$VALUE" in
+    claude*|*anthropic*) die "'$VALUE' is an Anthropic model - the reviewer must be the OTHER lab (Claude plans and implements)." ;;
+  esac
+  command -v copilot >/dev/null || die "no copilot CLI - cannot probe '$VALUE'"
+  printf 'Probing %s through copilot…\n' "$VALUE"
+  TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+  printf 'Reply with exactly: MODEL_OK\n' > "$TMP/brief.md"
+  bash "$HERE/xlab-copilot.sh" --cwd "$TMP" --brief "$TMP/brief.md" --model "$VALUE" \
+    --body "$TMP/probe.txt" --log "$TMP/probe.log" >/dev/null 2>&1 || true
+  if ! grep -q MODEL_OK "$TMP/probe.txt" 2>/dev/null; then
+    printf 'set-model: model "%s" is UNAVAILABLE - not writing.\n' "$VALUE" >&2
+    tail -3 "$TMP/probe.log" >&2 2>/dev/null || true
+    exit 1
+  fi
+  printf '  MODEL_OK\n'
+fi
+
+[ "$PROBE_ONLY" -eq 1 ] && exit 0
+
+OLD="$(get "$SECTION" "$KEY")"
+[ "$OLD" = "$VALUE" ] && { printf '%s = %s (unchanged)\n' "$ROLE" "$VALUE"; exit 0; }
+
+if [ "$ROSTER" -ef "$BUNDLED" ]; then
+  mkdir -p "$HOME/.claude/cross-lab-copilot"
+  cp "$BUNDLED" "$HOME/.claude/cross-lab-copilot/models.toml"
+  ROSTER="$HOME/.claude/cross-lab-copilot/models.toml"
+fi
+
+TMPF="$(mktemp)"
+awk -v s="[$SECTION]" -v k="$KEY" -v v="$VALUE" '
+  /^\[/ { insec = ($0 == s) }
+  insec && !done && $0 ~ "^[[:space:]]*"k"[[:space:]]*=" {
+    sub(/"[^"]*"/, "\"" v "\""); done = 1
+  }
+  { print }
+' "$ROSTER" > "$TMPF"
+
+grep -q "\"$VALUE\"" "$TMPF" || { rm -f "$TMPF"; die "write failed - roster untouched"; }
+mv "$TMPF" "$ROSTER"
+
+printf '%s: %s -> %s\n\n' "$ROLE" "$OLD" "$VALUE"
+show

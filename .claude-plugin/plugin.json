@@ -1,0 +1,9 @@
+{
+  "name": "cross-lab-copilot",
+  "version": "1.0.0",
+  "description": "Cross-lab development with Copilot: Claude subagents implement plan tasks, GitHub Copilot CLI (OpenAI models, read-only) reviews the plan, every task and the whole branch; findings loop until review is clean.",
+  "author": { "name": "ullyssess" },
+  "license": "MIT",
+  "repository": "https://github.com/ullyssess/cross-lab-copilot",
+  "keywords": ["copilot", "code-review", "superpowers", "implementation-plan"]
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "cross-lab-copilot",
+  "owner": { "name": "ullyssess" },
+  "metadata": { "description": "Cross-lab development plugin: Claude implements, GitHub Copilot CLI reviews." },
+  "plugins": [
+    {
+      "name": "cross-lab-copilot",
+      "source": "./",
+      "description": "Cross-lab development: Claude subagents implement plan tasks, GitHub Copilot CLI (OpenAI models, read-only) reviews.",
+      "version": "1.0.0"
+    }
+  ]
+}
